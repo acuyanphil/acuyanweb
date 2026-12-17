@@ -1,0 +1,1 @@
+const res = await fetch("https://raw.githubusercontent.com/acuyanphil/acuyanweb/main/.env", { cache: "no-store" });
