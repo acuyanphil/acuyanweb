@@ -9,21 +9,16 @@
     <link rel="stylesheet" href="https://cdn-uicons.flaticon.com/2.6.0/uicons-regular-rounded/css/uicons-regular-rounded.css">
     <link rel="stylesheet" href="https://cdn-uicons.flaticon.com/2.6.0/uicons-brands/css/uicons-brands.css">
     <link rel="stylesheet" href="style.css">
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body class="admin-page">
 <div class="auth-gate" id="authGate">
     <div class="card auth-card">
         <div class="brand"><span class="mark">PA</span><span>Portfolio Admin</span></div>
         <h2 style="margin-bottom:6px;">Admin Login</h2>
-        <p>Enter your admin password from <code>.env</code> to continue.</p>
-        <form id="authForm">
-            <label class="f" style="margin-bottom:14px;">
-                <span>Password</span>
-                <input type="password" id="authPass" autocomplete="current-password" placeholder="Enter password" required>
-            </label>
-            <button type="submit" class="btn" style="width:100%;justify-content:center;">Unlock Dashboard <i class="fi fi-rr-lock"></i></button>
-            <div class="auth-error" id="authError"></div>
-        </form>
+        <p>Sign in with an authorized Google account to access this dashboard.</p>
+        <div id="gBtnWrap" style="display:flex;justify-content:center;margin:16px 0;"></div>
+        <div class="auth-error" id="authError"></div>
     </div>
 </div>
 
@@ -133,6 +128,10 @@ function ensureDefaults(d) {
         eyebrow: "Contact", title: "", lead: "", email: "",
         btnEmail: "Send an Email", btnCv: "Download CV", items: []
     }, d.contact || {});
+    d.adminAccess = Object.assign({
+        clientId: "",
+        allowedEmails: []
+    }, d.adminAccess || {});
     return d;
 }
 
@@ -281,6 +280,14 @@ const SECTIONS = [
         ]
     },
     {
+        id: "access", label: "Access Control", icon: "lock", path: "adminAccess",
+        desc: "Manage who can sign in to this admin dashboard with Google.",
+        fields: [
+            T("clientId", "Google OAuth Client ID", { w: "full", h: "From Google Cloud Console (e.g. 123456-abc.apps.googleusercontent.com)" }),
+            T("allowedEmails", "Authorized Google Accounts (Who can access)", { t: "lines", w: "full", h: "One Gmail / Google Workspace email per line. Leave empty only during initial setup." })
+        ]
+    },
+    {
         id: "console", label: "Editing Console", icon: "code-simple",
         desc: "Edit the raw JSON database directly, format it, validate syntax, and view live activity logs."
     }
@@ -355,6 +362,11 @@ function renderPanel(anim) {
                 <li>Click <b>Export content.js</b> and replace <b>content.js</b> in your portfolio folder so changes stay permanently.</li>
                 <li>Click <b>Export portfolio.sql</b> to save a SQL database backup into your <b>sql/</b> folder.</li>
             </ol>
+        </div>
+        <div class="card" style="margin-top:16px;">
+            <h3>Who can access this panel</h3>
+            <p class="lead" style="margin:6px 0 10px;font-size:.88rem;">Authorized Google accounts from <b>Access Control</b>:</p>
+            <div class="pills">${(D.adminAccess.allowedEmails || []).length ? D.adminAccess.allowedEmails.map(e => `<span>${esc(e)}</span>`).join("") : `<span>No emails added yet</span>`}</div>
         </div>
         <div class="card" style="margin-top:16px;">
             <h3>Recommended folder layout</h3>
@@ -676,31 +688,36 @@ $("#rst").onclick = () => {
     toast("Reset to content.js.");
 };
 
-const AUTH_SESSION = "portfolio_admin_unlocked";
+const AUTH_SESSION = "portfolio_admin_user";
 
-async function loadEnvPassword() {
-    try {
-        const res = await fetch(".env", { cache: "no-store" });
-        if (!res.ok) throw new Error("HTTP " + res.status);
-        const text = await res.text();
-        for (const line of text.split(/\r?\n/)) {
-            const trimmed = line.trim();
-            if (!trimmed || trimmed.startsWith("#")) continue;
-            const eq = trimmed.indexOf("=");
-            if (eq === -1) continue;
-            const key = trimmed.slice(0, eq).trim();
-            const val = trimmed.slice(eq + 1).trim().replace(/^["']|["']$/g, "");
-            if (key === "ADMIN_PASSWORD") return val;
-        }
-        return "";
-    } catch (err) {
-        return null;
-    }
+// Set your fallback Google OAuth Client ID & allowed emails here if content.js doesn't have them yet
+const DEFAULT_GOOGLE_CLIENT_ID = "661502013090-g5ogrmhb0nivl533v7ouf1kk1rd6duck.apps.googleusercontent.com";
+const DEFAULT_ALLOWED_EMAILS = [
+    // "you@gmail.com"
+];
+
+function getGoogleClientId() {
+    return (D.adminAccess && D.adminAccess.clientId && D.adminAccess.clientId.trim()) || DEFAULT_GOOGLE_CLIENT_ID;
 }
 
-function showDashboard() {
+function getAllowedEmails() {
+    const list = (D.adminAccess && Array.isArray(D.adminAccess.allowedEmails) && D.adminAccess.allowedEmails.length)
+        ? D.adminAccess.allowedEmails
+        : DEFAULT_ALLOWED_EMAILS;
+    return list.map(e => String(e).trim().toLowerCase()).filter(Boolean);
+}
+
+function decodeJwtPayload(token) {
+    const base64Url = token.split(".")[1];
+    const base64 = base64Url.replace(/-/g, "+").replace(/_/g, "/");
+    const jsonPayload = decodeURIComponent(atob(base64).split("").map(c => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2)).join(""));
+    return JSON.parse(jsonPayload);
+}
+
+function showDashboard(email) {
     $("#authGate").classList.add("hidden");
     $("#adminShell").classList.remove("hidden");
+    if (email) $("#status").textContent = "Signed in as " + email;
     render();
 }
 
@@ -708,41 +725,69 @@ function lockDashboard() {
     sessionStorage.removeItem(AUTH_SESSION);
     $("#adminShell").classList.add("hidden");
     $("#authGate").classList.remove("hidden");
-    $("#authPass").value = "";
     $("#authError").textContent = "";
-    $("#authPass").focus();
+    initGoogleLogin();
 }
 
 $("#lockBtn").onclick = lockDashboard;
 
-$("#authForm").addEventListener("submit", async e => {
-    e.preventDefault();
+function handleGoogleCredential(response) {
     const errEl = $("#authError");
-    errEl.textContent = "Checking...";
-    const expected = await loadEnvPassword();
-    if (expected === null) {
-        errEl.textContent = "Could not load .env. Run this folder on a local server (e.g. Live Server or python -m http.server).";
-        return;
-    }
-    if (!expected) {
-        errEl.textContent = "ADMIN_PASSWORD is missing or empty in .env.";
-        return;
-    }
-    if ($("#authPass").value === expected) {
-        sessionStorage.setItem(AUTH_SESSION, "1");
-        errEl.textContent = "";
-        addLog("Admin unlocked.");
-        showDashboard();
-    } else {
-        errEl.textContent = "Incorrect password.";
-    }
-});
+    try {
+        const payload = decodeJwtPayload(response.credential);
+        const email = String(payload.email || "").toLowerCase();
+        const allowed = getAllowedEmails();
 
-if (sessionStorage.getItem(AUTH_SESSION) === "1") {
+        if (!email) {
+            errEl.textContent = "Could not read your Google email.";
+            return;
+        }
+        if (allowed.length > 0 && !allowed.includes(email)) {
+            errEl.textContent = `Access denied for ${email}. Add this email in Access Control.`;
+            addLog(`Blocked login attempt from ${email}.`);
+            return;
+        }
+        sessionStorage.setItem(AUTH_SESSION, email);
+        errEl.textContent = "";
+        addLog(`Signed in with Google account: ${email}`);
+        showDashboard(email);
+    } catch (err) {
+        errEl.textContent = "Failed to verify Google sign-in.";
+    }
+}
+
+function initGoogleLogin() {
+    const errEl = $("#authError");
+    const clientId = getGoogleClientId();
+    if (!clientId || clientId.includes("YOUR_GOOGLE_CLIENT_ID")) {
+        errEl.textContent = "Set your Google OAuth Client ID in DEFAULT_GOOGLE_CLIENT_ID (or in Access Control inside content.js).";
+        return;
+    }
+    if (!window.google || !google.accounts || !google.accounts.id) {
+        setTimeout(initGoogleLogin, 250);
+        return;
+    }
+    google.accounts.id.initialize({
+        client_id: clientId,
+        callback: handleGoogleCredential
+    });
+    const wrap = $("#gBtnWrap");
+    wrap.innerHTML = "";
+    google.accounts.id.renderButton(wrap, {
+        theme: "outline",
+        size: "large",
+        shape: "rectangular",
+        text: "signin_with",
+        width: 300
+    });
+}
+
+const savedUser = sessionStorage.getItem(AUTH_SESSION);
+if (savedUser) {
     addLog("Admin dashboard loaded and ready.");
-    showDashboard();
+    showDashboard(savedUser);
 } else {
-    $("#authPass").focus();
+    initGoogleLogin();
 }
 </script>
 </body>
