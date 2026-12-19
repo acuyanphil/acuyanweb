@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex">
+    <title>Admin Dashboard | Portfolio Editor</title>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+    <link rel="stylesheet" href="https://cdn-uicons.flaticon.com/2.6.0/uicons-regular-rounded/css/uicons-regular-rounded.css">
+    <link rel="stylesheet" href="https://cdn-uicons.flaticon.com/2.6.0/uicons-brands/css/uicons-brands.css">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body class="admin-page">
+<div class="shell">
+    <aside>
+        <div class="brand"><span class="mark">PA</span><span>Portfolio Admin</span></div>
+        <div class="nav-group">Editor</div>
+        <div id="side"></div>
+        <div class="nav-group">Files &amp; Backup</div>
+        <div class="side-foot">
+            <button type="button" class="sb" id="exp" title="Download content.js to replace the file in your folder">
+                <i class="fi fi-rr-download"></i><span>Export content.js</span>
+            </button>
+            <button type="button" class="sb" id="expsql" title="Download portfolio.sql to save in sql/">
+                <i class="fi fi-rr-database"></i><span>Export portfolio.sql</span>
+            </button>
+            <button type="button" class="sb" id="imp" title="Load a saved content.js or JSON file">
+                <i class="fi fi-rr-upload"></i><span>Import file</span>
+            </button>
+            <button type="button" class="sb" id="rst" title="Clear browser edits and reload from content.js">
+                <i class="fi fi-rr-refresh"></i><span>Reset to file</span>
+            </button>
+            <input type="file" id="impfile" accept=".js,.json" hidden>
+        </div>
+    </aside>
+
+    <div>
+        <header class="top">
+            <span id="status">All changes saved</span>
+            <div class="actions">
+                <a class="btn ghost sm" href="index.html" target="_blank">Preview site <i class="fi fi-rr-arrow-right"></i></a>
+                <button type="button" class="btn sm" id="save">Save (Ctrl+S) <i class="fi fi-rr-check"></i></button>
+            </div>
+        </header>
+        <div class="panel in" id="panel"></div>
+    </div>
+</div>
+
+<datalist id="iconlist"></datalist>
+<div class="toast"></div>
+
+<script src="content.js"></script>
+<script>
+const KEY = "portfolio_content_v1";
+const $ = (s, r = document) => r.querySelector(s);
+const clone = o => JSON.parse(JSON.stringify(o));
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const sqlEsc = s => String(s == null ? "" : s).replace(/'/g, "''");
+const ic = n => n ? `<i class="fi ${String(n).startsWith("brands-") ? "fi-" : "fi-rr-"}${esc(n)}"></i>` : "";
+
+const ICONS = [
+    "home", "user", "apps", "envelope", "phone-call", "marker", "globe", "settings",
+    "shield-check", "star", "graduation-cap", "briefcase", "cloud", "computer", "folder",
+    "headset", "language", "users", "link", "heart", "bulb", "lock", "camera", "palette",
+    "book", "calendar", "clock", "pencil", "trophy", "document", "database", "code-simple",
+    "brands-facebook", "brands-github", "brands-linkedin", "brands-instagram", "brands-youtube"
+];
+$("#iconlist").innerHTML = ICONS.map(i => `<option value="${i}">`).join("");
+
+let D = load();
+let dirty = false;
+let cur = "dashboard";
+const LOGS = [];
+
+function addLog(msg) {
+    const time = new Date().toLocaleTimeString([], { hour12: false });
+    LOGS.unshift({ time, msg });
+    if (LOGS.length > 40) LOGS.pop();
+    renderLogs();
+}
+
+function renderLogs() {
+    const box = $("#consoleLog");
+    if (!box) return;
+    box.innerHTML = LOGS.map(l => `<div>[${l.time}] ${esc(l.msg)}</div>`).join("") || `<div>No activity yet.</div>`;
+}
+
+function ensureDefaults(d) {
+    d = d || {};
+    d.settings = Object.assign({
+        name: "Prince Philip Acuyan", logo: "PA", logoText: "Acuyan",
+        cv: "pdf/Acuyan_CV.pdf", footer: "© 2026 P. Acuyan Portfolio",
+        navAbout: "About", navProjects: "Projects", navCerts: "Certifications", navContact: "Contact"
+    }, d.settings || {});
+    d.home = Object.assign({
+        eyebrow: "Greetings!", title: "I'm Prince Philip Acuyan.", text: "",
+        photo: "images/profpic.png", ctaPrimary: "View Projects", ctaSecondary: "Download CV", facts: []
+    }, d.home || {});
+    d.about = Object.assign({
+        eyebrow: "About me", title: "", lead: "",
+        eduHeading: "Education", expHeading: "Experience", skillsHeading: "Skills",
+        affHeading: "Affiliations", langHeading: "Languages",
+        education: [], experience: [], skills: [], affiliations: [], languages: []
+    }, d.about || {});
+    d.projects = Object.assign({
+        eyebrow: "Projects", title: "", lead: "",
+        filterAll: "All", filterWeb: "Web", filterOther: "Other",
+        viewWebLabel: "View project", viewOtherLabel: "View details",
+        emptyText: "No projects yet.", items: []
+    }, d.projects || {});
+    d.certs = Object.assign({
+        eyebrow: "Certifications", title: "", lead: "",
+        viewLabel: "View certificate", emptyText: "No certifications yet.", items: []
+    }, d.certs || {});
+    d.contact = Object.assign({
+        eyebrow: "Contact", title: "", lead: "", email: "",
+        btnEmail: "Send an Email", btnCv: "Download CV", items: []
+    }, d.contact || {});
+    return d;
+}
+
+function load() {
+    let base = window.SITE ? clone(window.SITE) : {};
+    try {
+        const s = localStorage.getItem(KEY);
+        if (s) base = Object.assign(base, JSON.parse(s));
+    } catch (e) {
+        addLog("Could not read saved browser data: " + e.message);
+    }
+    return ensureDefaults(base);
+}
+
+const get = p => p.split(".").reduce((o, k) => (o == null ? o : o[k]), D);
+const set = (p, v) => {
+    const ks = p.split("."), last = ks.pop();
+    const target = ks.reduce((o, k) => o[k], D);
+    target[last] = v;
+};
+
+const T = (k, l, x) => Object.assign({ k, l }, x || {});
+const ICON = T("icon", "Icon name", { t: "icon", h: "Type or pick from list (e.g. globe, user, star)" });
+const PAGEHEAD = [
+    T("eyebrow", "Small label above title"),
+    T("title", "Page heading"),
+    T("lead", "Short intro paragraph", { t: "textarea", w: "full" })
+];
+
+const SECTIONS = [
+    { id: "dashboard", label: "Dashboard", icon: "apps", desc: "Overview of your portfolio content and folder setup." },
+    {
+        id: "settings", label: "Site & Files", icon: "settings", path: "settings",
+        desc: "Edit your name, logo, footer, navigation labels, and CV PDF path.",
+        fields: [
+            T("name", "Full name"),
+            T("logo", "Logo initials"),
+            T("logoText", "Logo text"),
+            T("footer", "Footer text"),
+            T("cv", "CV / PDF file path", { w: "full", t: "pdf", h: "Keep your PDF in the pdf/ folder (example: pdf/Acuyan_CV.pdf)." }),
+            T("navAbout", "Menu label: About"),
+            T("navProjects", "Menu label: Projects"),
+            T("navCerts", "Menu label: Certifications"),
+            T("navContact", "Menu label: Contact")
+        ]
+    },
+    {
+        id: "home", label: "Home", icon: "home", path: "home",
+        desc: "Edit the hero headline, intro text, buttons, profile photo, and quick fact cards.",
+        fields: [
+            T("eyebrow", "Small greeting label"),
+            T("title", "Main heading"),
+            T("text", "Intro paragraph", { t: "textarea", w: "full" }),
+            T("ctaPrimary", "Primary button text"),
+            T("ctaSecondary", "Secondary button text"),
+            T("photo", "Profile photo", { t: "image", w: "full", h: "Use a path like images/profpic.png or upload a small image." })
+        ],
+        lists: [
+            { k: "facts", l: "Quick facts", name: "title", blank: { icon: "star", title: "New fact", text: "" }, fields: [ICON, T("title", "Title"), T("text", "Text", { w: "full" })] }
+        ]
+    },
+    {
+        id: "about", label: "About", icon: "user", path: "about",
+        desc: "Edit your bio, section headings, education, experience, skills, affiliations, and languages.",
+        fields: [
+            ...PAGEHEAD,
+            T("eduHeading", "Heading: Education"),
+            T("expHeading", "Heading: Experience"),
+            T("skillsHeading", "Heading: Skills"),
+            T("affHeading", "Heading: Affiliations"),
+            T("langHeading", "Heading: Languages"),
+            T("affiliations", "Affiliations", { t: "lines", w: "full", h: "One item per line" }),
+            T("languages", "Languages", { t: "lines", w: "full", h: "One item per line" })
+        ],
+        lists: [
+            { k: "education", l: "Education", name: "title", blank: { title: "New education", place: "", period: "", points: [] }, fields: [T("title", "Title / Degree"), T("place", "School / Location"), T("period", "Period"), T("points", "Bullet points", { t: "lines", w: "full", h: "One per line" })] },
+            { k: "experience", l: "Experience", name: "role", blank: { role: "New role", place: "", period: "", points: [] }, fields: [T("role", "Job / Role"), T("place", "Organization / Location"), T("period", "Period"), T("points", "Responsibilities", { t: "lines", w: "full", h: "One per line" })] },
+            { k: "skills", l: "Skill groups", name: "title", blank: { icon: "star", title: "New skill group", items: [] }, fields: [ICON, T("title", "Group name"), T("items", "Skills list", { t: "csv", w: "full", h: "Separate with commas" })] }
+        ]
+    },
+    {
+        id: "projects", label: "Projects", icon: "globe", path: "projects",
+        desc: "Add, reorder, or remove project cards and customize filter labels.",
+        fields: [
+            ...PAGEHEAD,
+            T("filterAll", "Filter label: All"),
+            T("filterWeb", "Filter label: Web"),
+            T("filterOther", "Filter label: Other"),
+            T("viewWebLabel", "Link text (Web cards)"),
+            T("viewOtherLabel", "Link text (Other cards)"),
+            T("emptyText", "Message when empty")
+        ],
+        lists: [
+            {
+                k: "items", l: "Project cards", name: "title",
+                blank: { title: "New project", type: "web", icon: "globe", badge: "", desc: "", tags: [], link: "", image: "" },
+                fields: [
+                    T("title", "Title"),
+                    T("type", "Category", { t: "select", o: ["web", "other"] }),
+                    T("desc", "Description", { t: "textarea", w: "full" }),
+                    T("tags", "Tags", { t: "csv", h: "Separate with commas" }),
+                    T("badge", "Badge (optional)", { h: "Example: New, Featured" }),
+                    T("link", "Project link", { h: "https://..." }),
+                    ICON,
+                    T("image", "Cover image (optional)", { t: "image", w: "full", h: "Replaces the icon. Example: images/project1.png" })
+                ]
+            }
+        ]
+    },
+    {
+        id: "certs", label: "Certifications", icon: "shield-check", path: "certs",
+        desc: "Manage your certifications, badges, issuers, and certificate images.",
+        fields: [
+            ...PAGEHEAD,
+            T("viewLabel", "Certificate link text"),
+            T("emptyText", "Message when empty")
+        ],
+        lists: [
+            {
+                k: "items", l: "Certificate cards", name: "title",
+                blank: { title: "New certificate", issuer: "", year: "", badge: "Earned", icon: "shield-check", desc: "", link: "", image: "" },
+                fields: [
+                    T("title", "Title"),
+                    T("issuer", "Issuer"),
+                    T("year", "Year"),
+                    T("badge", "Status badge", { t: "select", o: ["", "Earned", "In progress", "Planned", "Sample"] }),
+                    T("desc", "Description", { t: "textarea", w: "full" }),
+                    T("link", "Certificate link", { h: "https://..." }),
+                    ICON,
+                    T("image", "Certificate image (optional)", { t: "image", w: "full", h: "Replaces the icon. Example: images/cert1.png" })
+                ]
+            }
+        ]
+    },
+    {
+        id: "contact", label: "Contact", icon: "envelope", path: "contact",
+        desc: "Update your contact cards, email button, and CV download button.",
+        fields: [
+            ...PAGEHEAD,
+            T("email", "Email for main button"),
+            T("btnEmail", "Email button text"),
+            T("btnCv", "Download CV button text")
+        ],
+        lists: [
+            { k: "items", l: "Contact cards", name: "label", blank: { icon: "link", label: "New", value: "", link: "" }, fields: [ICON, T("label", "Label"), T("value", "Value shown"), T("link", "Link (optional)", { w: "full", h: "Leave empty to copy on click. Or use https://, mailto:, or tel:" })] }
+        ]
+    },
+    {
+        id: "console", label: "Editing Console", icon: "code-simple",
+        desc: "Edit the raw JSON database directly, format it, validate syntax, and view live activity logs."
+    }
+];
+
+const LMAP = {};
+
+function fieldHTML(f, p, v) {
+    let inner;
+    const t = f.t || "text";
+    if (t === "textarea" || t === "lines") {
+        const val = t === "lines" ? (v || []).join("\n") : (v || "");
+        inner = `<textarea rows="${t === "lines" ? 4 : 3}" data-p="${p}" data-t="${t}">${esc(val)}</textarea>`;
+    } else if (t === "csv") {
+        inner = `<input type="text" data-p="${p}" data-t="csv" value="${esc((v || []).join(", "))}">`;
+    } else if (t === "select") {
+        inner = `<select data-p="${p}" data-t="select">${f.o.map(o => `<option value="${o}"${o === v ? " selected" : ""}>${o || "None"}</option>`).join("")}</select>`;
+    } else if (t === "icon") {
+        inner = `<div class="irow"><span class="iprev">${ic(v)}</span><input type="text" list="iconlist" data-p="${p}" data-t="icon" value="${esc(v)}"></div>`;
+    } else if (t === "image") {
+        const up = String(v || "").startsWith("data:");
+        inner = `<div class="imgbox">${v ? `<img src="${esc(v)}" alt="">` : ""}<input type="text" data-p="${p}" data-t="text" placeholder="images/file.png or URL" value="${up ? "(uploaded image)" : esc(v)}"><label class="btn ghost sm">Upload<input type="file" accept="image/*" hidden data-img="${p}"></label>${v ? `<button type="button" class="ib" data-act="clearimg" data-p="${p}" title="Remove image">${ic("trash")}</button>` : ""}</div>`;
+        return `<div class="f ${f.w || ""}"><span>${f.l}</span>${inner}${f.h ? `<small>${f.h}</small>` : ""}</div>`;
+    } else if (t === "pdf") {
+        const up = String(v || "").startsWith("data:");
+        inner = `<div class="imgbox"><input type="text" data-p="${p}" data-t="text" placeholder="pdf/Acuyan_CV.pdf" value="${up ? "(uploaded PDF)" : esc(v)}"><label class="btn ghost sm">Choose PDF<input type="file" accept="application/pdf" hidden data-pdf="${p}"></label>${v ? `<a class="btn ghost sm" href="${esc(v)}" target="_blank">Preview</a>` : ""}</div>`;
+        return `<div class="f ${f.w || ""}"><span>${f.l}</span>${inner}${f.h ? `<small>${f.h}</small>` : ""}</div>`;
+    } else {
+        inner = `<input type="text" data-p="${p}" data-t="text" value="${esc(v)}">`;
+    }
+    return `<label class="f ${f.w || ""}"><span>${f.l}</span>${inner}${f.h ? `<small>${f.h}</small>` : ""}</label>`;
+}
+
+function itemHTML(L, path, it, i, n) {
+    return `<div class="card item">
+        <div class="ih">
+            <b data-title="${path}.${i}.${L.name}">${esc(it[L.name] || "Untitled")}</b>
+            <div class="ia">
+                <button type="button" class="ib" data-act="up" data-p="${path}" data-i="${i}" ${i === 0 ? "disabled" : ""} title="Move up">${ic("arrow-small-up")}</button>
+                <button type="button" class="ib" data-act="down" data-p="${path}" data-i="${i}" ${i === n - 1 ? "disabled" : ""} title="Move down">${ic("arrow-small-down")}</button>
+                <button type="button" class="ib" data-act="del" data-p="${path}" data-i="${i}" title="Delete">${ic("trash")}</button>
+            </div>
+        </div>
+        <div class="form">${L.fields.map(f => fieldHTML(f, `${path}.${i}.${f.k}`, it[f.k])).join("")}</div>
+    </div>`;
+}
+
+function renderSide() {
+    $("#side").innerHTML = SECTIONS.map(s => `<button type="button" class="sb${s.id === cur ? " on" : ""}" data-go="${s.id}">${ic(s.icon)}<span>${s.label}</span></button>`).join("");
+}
+
+function renderPanel(anim) {
+    const s = SECTIONS.find(x => x.id === cur);
+    const panel = $("#panel");
+    let h = `<div class="panel-head"><h2>${ic(s.icon)} ${s.label}</h2><p>${s.desc || ""}</p></div>`;
+
+    if (s.id === "dashboard") {
+        const count = p => (get(p) || []).length;
+        h += `<div class="stats">
+            ${[
+                ["Projects", count("projects.items"), "globe"],
+                ["Certifications", count("certs.items"), "shield-check"],
+                ["Skill groups", count("about.skills"), "settings"],
+                ["Education", count("about.education"), "graduation-cap"]
+            ].map(x => `<div class="card stat"><div class="ico">${ic(x[2])}</div><b>${x[1]}</b><span>${x[0]}</span></div>`).join("")}
+        </div>
+        <div class="card">
+            <h3>How saving works</h3>
+            <ol class="steps">
+                <li>Use the left menu to edit any page, heading, menu label, or card.</li>
+                <li>Click <b>Save (Ctrl+S)</b> to store changes in your browser and preview them with <b>Preview site</b>.</li>
+                <li>Click <b>Export content.js</b> and replace <b>content.js</b> in your portfolio folder so changes stay permanently.</li>
+                <li>Click <b>Export portfolio.sql</b> to save a SQL database backup into your <b>sql/</b> folder.</li>
+            </ol>
+        </div>
+        <div class="card" style="margin-top:16px;">
+            <h3>Recommended folder layout</h3>
+            <div class="folder-map">portfolio/
+├── index.html, about.html, projects.html, cert.html, contact.html, admin.html
+├── style.css, content.js, render.js, script.js
+├── images/    &lt;-- profpic.png, project covers, cert images
+├── pdf/       &lt;-- Acuyan_CV.pdf
+└── sql/       &lt;-- portfolio.sql</div>
+        </div>`;
+    } else if (s.id === "console") {
+        const jsonStr = JSON.stringify(D, null, 2);
+        h += `<div class="card">
+            <div class="console-bar">
+                <span class="tag web" id="jsonStatus">JSON valid</span>
+                <div class="actions">
+                    <button type="button" class="btn ghost sm" id="cFormat">Format JSON</button>
+                    <button type="button" class="btn ghost sm" id="cCopy">Copy JSON</button>
+                    <button type="button" class="btn sm" id="cApply">Apply Changes</button>
+                </div>
+            </div>
+            <textarea class="console-editor" id="jsonEditor" spellcheck="false">${esc(jsonStr)}</textarea>
+            <p class="lead" style="margin:10px 0 0;font-size:.84rem;">Edit the JSON above, click <b>Apply Changes</b> to update the editor, then click <b>Save (Ctrl+S)</b>.</p>
+        </div>
+        <div class="card" style="margin-top:16px;">
+            <div class="console-bar">
+                <h3>Activity Console Log</h3>
+                <button type="button" class="btn ghost sm" id="cClearLog">Clear log</button>
+            </div>
+            <div class="log-box" id="consoleLog"></div>
+        </div>`;
+    } else {
+        if (s.fields) {
+            h += `<div class="card"><div class="form">${s.fields.map(f => fieldHTML(f, `${s.path}.${f.k}`, get(`${s.path}.${f.k}`))).join("")}</div></div>`;
+        }
+        (s.lists || []).forEach(L => {
+            const path = `${s.path}.${L.k}`;
+            const arr = get(path) || [];
+            LMAP[path] = L;
+            h += `<div class="lh"><h3>${L.l} (${arr.length})</h3><button type="button" class="btn sm" data-act="add" data-p="${path}">Add new ${ic("plus")}</button></div>`;
+            h += arr.length ? arr.map((it, i) => itemHTML(L, path, it, i, arr.length)).join("") : `<p class="lead">Nothing here yet. Click "Add new" to create one.</p>`;
+        });
+    }
+
+    panel.innerHTML = h;
+    if (s.id === "console") {
+        renderLogs();
+        bindConsole();
+    }
+    if (anim) {
+        panel.classList.remove("in");
+        void panel.offsetWidth;
+        panel.classList.add("in");
+    }
+}
+
+function bindConsole() {
+    const ed = $("#jsonEditor");
+    const st = $("#jsonStatus");
+    if (!ed) return;
+
+    const validate = () => {
+        try {
+            JSON.parse(ed.value);
+            st.textContent = "JSON valid";
+            st.className = "tag web";
+            return true;
+        } catch (err) {
+            st.textContent = "Syntax error: " + err.message;
+            st.className = "tag";
+            return false;
+        }
+    };
+
+    ed.addEventListener("input", validate);
+
+    $("#cFormat").onclick = () => {
+        if (!validate()) return toast("Fix the JSON error before formatting.");
+        ed.value = JSON.stringify(JSON.parse(ed.value), null, 2);
+        addLog("Formatted JSON in console.");
+        toast("JSON formatted.");
+    };
+
+    $("#cCopy").onclick = async () => {
+        try {
+            await navigator.clipboard.writeText(ed.value);
+            addLog("Copied JSON to clipboard.");
+            toast("JSON copied.");
+        } catch {
+            toast("Could not copy. Select and press Ctrl+C.");
+        }
+    };
+
+    $("#cApply").onclick = () => {
+        if (!validate()) return toast("Fix the JSON error before applying.");
+        try {
+            D = ensureDefaults(JSON.parse(ed.value));
+            dirtyOn();
+            addLog("Applied console JSON changes.");
+            toast("Applied! Click Save (Ctrl+S) to keep it.");
+        } catch (err) {
+            addLog("Apply failed: " + err.message);
+            toast("Failed to apply JSON.");
+        }
+    };
+
+    $("#cClearLog").onclick = () => {
+        LOGS.length = 0;
+        renderLogs();
+    };
+}
+
+function render(anim) { renderSide(); renderPanel(anim); }
+
+function dirtyOn() {
+    dirty = true;
+    const s = $("#status");
+    s.textContent = "Unsaved changes";
+    s.classList.add("dirty");
+}
+
+function toast(t) {
+    const e = $(".toast");
+    e.textContent = t;
+    e.classList.add("show");
+    clearTimeout(toast.t);
+    toast.t = setTimeout(() => e.classList.remove("show"), 2400);
+}
+
+function save() {
+    try {
+        localStorage.setItem(KEY, JSON.stringify(D));
+        dirty = false;
+        const s = $("#status");
+        s.textContent = "All changes saved";
+        s.classList.remove("dirty");
+        addLog("Saved changes to browser storage.");
+        toast("Saved! Open Preview site to check it.");
+    } catch (e) {
+        addLog("Save failed: " + e.message);
+        toast("Storage is full. Use folder paths (images/... or pdf/...) instead of large uploads.");
+    }
+}
+
+$("#panel").addEventListener("input", e => {
+    const el = e.target;
+    const p = el.dataset.p;
+    if (!p) return;
+    let v = el.value;
+    const t = el.dataset.t;
+    if (t === "lines") v = v.split("\n").map(x => x.trim()).filter(Boolean);
+    else if (t === "csv") v = v.split(",").map(x => x.trim()).filter(Boolean);
+    set(p, v);
+    if (t === "icon") el.parentElement.querySelector(".iprev").innerHTML = ic(v);
+    const h = document.querySelector(`[data-title="${p}"]`);
+    if (h) h.textContent = v || "Untitled";
+    dirtyOn();
+});
+
+$("#panel").addEventListener("change", async e => {
+    const el = e.target;
+    if (el.dataset.t === "select") {
+        set(el.dataset.p, el.value);
+        dirtyOn();
+        addLog(`Updated ${el.dataset.p} to "${el.value}".`);
+        return;
+    }
+    if (el.dataset.img && el.files[0]) {
+        const f = el.files[0];
+        set(el.dataset.img, await resize(f));
+        dirtyOn();
+        renderPanel();
+        addLog(`Uploaded image "${f.name}" into ${el.dataset.img}.`);
+        return;
+    }
+    if (el.dataset.pdf && el.files[0]) {
+        const f = el.files[0];
+        set(el.dataset.pdf, "pdf/" + f.name);
+        dirtyOn();
+        renderPanel();
+        addLog(`Set PDF path to pdf/${f.name}.`);
+        toast(`Set to pdf/${f.name}. Copy that PDF into your pdf/ folder.`);
+    }
+});
+
+function resize(file, max = 800) {
+    return new Promise(res => {
+        const r = new FileReader();
+        r.onload = () => {
+            const im = new Image();
+            im.onload = () => {
+                const k = Math.min(1, max / Math.max(im.width, im.height));
+                const c = document.createElement("canvas");
+                c.width = im.width * k;
+                c.height = im.height * k;
+                c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
+                res(c.toDataURL(file.type === "image/png" ? "image/png" : "image/jpeg", 0.85));
+            };
+            im.src = r.result;
+        };
+        r.readAsDataURL(file);
+    });
+}
+
+function generateSQL() {
+    const s = D.settings, h = D.home;
+    let sql = `-- Portfolio Database Export\n-- Save this file into sql/portfolio.sql\n\n`;
+    sql += `DELETE FROM site_settings;\nINSERT INTO site_settings (id, full_name, logo_initials, logo_text, cv_path, footer_text, nav_about, nav_projects, nav_certs, nav_contact) VALUES (1, '${sqlEsc(s.name)}', '${sqlEsc(s.logo)}', '${sqlEsc(s.logoText)}', '${sqlEsc(s.cv)}', '${sqlEsc(s.footer)}', '${sqlEsc(s.navAbout)}', '${sqlEsc(s.navProjects)}', '${sqlEsc(s.navCerts)}', '${sqlEsc(s.navContact)}');\n\n`;
+    sql += `DELETE FROM home_content;\nINSERT INTO home_content (id, eyebrow, title, intro_text, photo_path, cta_primary, cta_secondary) VALUES (1, '${sqlEsc(h.eyebrow)}', '${sqlEsc(h.title)}', '${sqlEsc(h.text)}', '${sqlEsc(h.photo)}', '${sqlEsc(h.ctaPrimary)}', '${sqlEsc(h.ctaSecondary)}');\n\n`;
+    sql += `DELETE FROM projects;\n`;
+    (D.projects.items || []).forEach((x, i) => {
+        sql += `INSERT INTO projects (title, type, icon, badge, description, tags_json, link, image_path, sort_order) VALUES ('${sqlEsc(x.title)}', '${sqlEsc(x.type)}', '${sqlEsc(x.icon)}', '${sqlEsc(x.badge)}', '${sqlEsc(x.desc)}', '${sqlEsc(JSON.stringify(x.tags || []))}', '${sqlEsc(x.link)}', '${sqlEsc(x.image)}', ${i});\n`;
+    });
+    sql += `\nDELETE FROM certifications;\n`;
+    (D.certs.items || []).forEach((x, i) => {
+        sql += `INSERT INTO certifications (title, issuer, year, badge, icon, description, link, image_path, sort_order) VALUES ('${sqlEsc(x.title)}', '${sqlEsc(x.issuer)}', '${sqlEsc(x.year)}', '${sqlEsc(x.badge)}', '${sqlEsc(x.icon)}', '${sqlEsc(x.desc)}', '${sqlEsc(x.link)}', '${sqlEsc(x.image)}', ${i});\n`;
+    });
+    sql += `\nDELETE FROM contact_items;\n`;
+    (D.contact.items || []).forEach((x, i) => {
+        sql += `INSERT INTO contact_items (icon, label, value, link, sort_order) VALUES ('${sqlEsc(x.icon)}', '${sqlEsc(x.label)}', '${sqlEsc(x.value)}', '${sqlEsc(x.link)}', ${i});\n`;
+    });
+    return sql;
+}
+
+document.addEventListener("click", e => {
+    const g = e.target.closest("[data-go]");
+    if (g) { cur = g.dataset.go; render(true); scrollTo({ top: 0 }); return; }
+    const b = e.target.closest("[data-act]");
+    if (!b) return;
+    const a = b.dataset.act, p = b.dataset.p, i = +b.dataset.i, arr = get(p);
+    if (a === "add") {
+        arr.push(clone(LMAP[p].blank));
+        dirtyOn();
+        renderPanel();
+        addLog(`Added new item in ${p}.`);
+        const items = document.querySelectorAll(".item");
+        if (items[items.length - 1]) items[items.length - 1].scrollIntoView({ behavior: "smooth", block: "center" });
+        return;
+    }
+    if (a === "del") {
+        if (!confirm("Delete this item?")) return;
+        arr.splice(i, 1);
+        addLog(`Deleted item #${i + 1} from ${p}.`);
+    }
+    if (a === "up" && i > 0) {
+        [arr[i - 1], arr[i]] = [arr[i], arr[i - 1]];
+        addLog(`Moved item up in ${p}.`);
+    }
+    if (a === "down" && i < arr.length - 1) {
+        [arr[i + 1], arr[i]] = [arr[i], arr[i + 1]];
+        addLog(`Moved item down in ${p}.`);
+    }
+    if (a === "clearimg") {
+        set(p, "");
+        addLog(`Cleared image at ${p}.`);
+    }
+    dirtyOn();
+    renderPanel();
+});
+
+$("#save").onclick = save;
+addEventListener("keydown", e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        save();
+    }
+});
+addEventListener("beforeunload", e => {
+    if (dirty) { e.preventDefault(); e.returnValue = ""; }
+});
+
+$("#exp").onclick = () => {
+    const txt = "// Portfolio content. Replace this file in your site folder.\nwindow.SITE = " + JSON.stringify(D, null, 2) + ";\n";
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([txt], { type: "text/javascript" }));
+    a.download = "content.js";
+    a.click();
+    addLog("Exported content.js.");
+    toast("content.js downloaded. Replace the one in your folder.");
+};
+
+$("#expsql").onclick = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([generateSQL()], { type: "application/sql" }));
+    a.download = "portfolio.sql";
+    a.click();
+    addLog("Exported portfolio.sql.");
+    toast("portfolio.sql downloaded. Save it inside sql/.");
+};
+
+$("#imp").onclick = () => $("#impfile").click();
+$("#impfile").onchange = async e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    try {
+        let t = (await f.text()).trim();
+        t = t.slice(t.indexOf("{")).replace(/;\s*$/, "");
+        D = ensureDefaults(Object.assign(clone(window.SITE || {}), JSON.parse(t)));
+        dirtyOn();
+        render();
+        addLog(`Imported data from "${f.name}".`);
+        toast("Imported! Click Save (Ctrl+S) to keep it.");
+    } catch (err) {
+        addLog(`Import failed for "${f.name}": ${err.message}`);
+        toast("That file could not be read.");
+    }
+    e.target.value = "";
+};
+
+$("#rst").onclick = () => {
+    if (!confirm("Discard saved browser changes and go back to content.js?")) return;
+    localStorage.removeItem(KEY);
+    D = ensureDefaults(clone(window.SITE || {}));
+    dirty = false;
+    $("#status").textContent = "All changes saved";
+    $("#status").classList.remove("dirty");
+    render(true);
+    addLog("Reset to content.js file.");
+    toast("Reset to content.js.");
+};
+
+addLog("Admin dashboard loaded and ready.");
+render();
+</script>
+</body>
+</html>
