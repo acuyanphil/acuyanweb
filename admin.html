@@ -68,6 +68,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const clone = o => JSON.parse(JSON.stringify(o));
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const sqlEsc = s => String(s == null ? "" : s).replace(/'/g, "''");
+const levelOf = n => { n = +n || 0; return n >= 85 ? "Advance" : n >= 70 ? "Pro" : n >= 50 ? "Mid" : n >= 35 ? "Moderate" : "Basic"; };
 const ic = n => n ? `<i class="fi ${String(n).startsWith("brands-") ? "fi-" : "fi-rr-"}${esc(n)}"></i>` : "";
 
 const ICONS = [
@@ -112,6 +113,8 @@ function ensureDefaults(d) {
         eyebrow: "About me", title: "", lead: "",
         eduHeading: "Education", expHeading: "Experience", skillsHeading: "Skills",
         affHeading: "Affiliations", langHeading: "Languages",
+        codingHeading: ((window.SITE || {}).about || {}).codingHeading || "Programming Languages",
+        coding: clone(((window.SITE || {}).about || {}).coding || []),
         education: [], experience: [], skills: [], affiliations: [], languages: []
     }, d.about || {});
     d.projects = Object.assign({
@@ -195,7 +198,7 @@ const SECTIONS = [
     },
     {
         id: "about", label: "About", icon: "user", path: "about",
-        desc: "Edit your bio, section headings, education, experience, skills, affiliations, and languages.",
+        desc: "Edit your bio, section headings, education, experience, skills, programming languages, affiliations, and languages.",
         fields: [
             ...PAGEHEAD,
             T("eduHeading", "Heading: Education"),
@@ -203,13 +206,15 @@ const SECTIONS = [
             T("skillsHeading", "Heading: Skills"),
             T("affHeading", "Heading: Affiliations"),
             T("langHeading", "Heading: Languages"),
+            T("codingHeading", "Heading: Programming languages"),
             T("affiliations", "Affiliations", { t: "lines", w: "full", h: "One item per line" }),
             T("languages", "Languages", { t: "lines", w: "full", h: "One item per line" })
         ],
         lists: [
             { k: "education", l: "Education", name: "title", blank: { title: "New education", place: "", period: "", points: [] }, fields: [T("title", "Title / Degree"), T("place", "School / Location"), T("period", "Period"), T("points", "Bullet points", { t: "lines", w: "full", h: "One per line" })] },
             { k: "experience", l: "Experience", name: "role", blank: { role: "New role", place: "", period: "", points: [] }, fields: [T("role", "Job / Role"), T("place", "Organization / Location"), T("period", "Period"), T("points", "Responsibilities", { t: "lines", w: "full", h: "One per line" })] },
-            { k: "skills", l: "Skill groups", name: "title", blank: { icon: "star", title: "New skill group", items: [] }, fields: [ICON, T("title", "Group name"), T("items", "Skills list", { t: "csv", w: "full", h: "Separate with commas" })] }
+            { k: "skills", l: "Skill groups", name: "title", blank: { icon: "star", title: "New skill group", items: [] }, fields: [ICON, T("title", "Group name"), T("items", "Skills list", { t: "csv", w: "full", h: "Separate with commas" })] },
+            { k: "coding", l: "Programming languages", name: "name", blank: { name: "New language", percent: 50 }, fields: [T("name", "Language", { w: "full" }), T("percent", "Skill level", { t: "percent", w: "full", h: "Drag the slider or type 0-100. The label is automatic: Basic (0-34), Moderate (35-49), Mid (50-69), Pro (70-84), Advance (85-100)." })] }
         ]
     },
     {
@@ -311,6 +316,9 @@ function fieldHTML(f, p, v) {
         const up = String(v || "").startsWith("data:");
         inner = `<div class="imgbox">${v ? `<img src="${esc(v)}" alt="">` : ""}<input type="text" data-p="${p}" data-t="text" placeholder="images/file.png or URL" value="${up ? "(uploaded image)" : esc(v)}"><label class="btn ghost sm">Upload<input type="file" accept="image/*" hidden data-img="${p}"></label>${v ? `<button type="button" class="ib" data-act="clearimg" data-p="${p}" title="Remove image">${ic("trash")}</button>` : ""}</div>`;
         return `<div class="f ${f.w || ""}"><span>${f.l}</span>${inner}${f.h ? `<small>${f.h}</small>` : ""}</div>`;
+    } else if (t === "percent") {
+        const n = Math.max(0, Math.min(100, Math.round(+v || 0)));
+        inner = `<div class="irow"><input type="range" min="0" max="100" data-p="${p}" data-t="num" value="${n}"><input type="number" min="0" max="100" data-p="${p}" data-t="num" value="${n}"><span class="lvl">${levelOf(n)}</span></div><div class="bar"><i style="--w:${n}%"></i></div>`;
     } else if (t === "pdf") {
         const up = String(v || "").startsWith("data:");
         inner = `<div class="imgbox"><input type="text" data-p="${p}" data-t="text" placeholder="pdf/Acuyan_CV.pdf" value="${up ? "(uploaded PDF)" : esc(v)}"><label class="btn ghost sm">Choose PDF<input type="file" accept="application/pdf" hidden data-pdf="${p}"></label>${v ? `<a class="btn ghost sm" href="${esc(v)}" target="_blank">Preview</a>` : ""}</div>`;
@@ -351,6 +359,7 @@ function renderPanel(anim) {
                 ["Projects", count("projects.items"), "globe"],
                 ["Certifications", count("certs.items"), "shield-check"],
                 ["Skill groups", count("about.skills"), "settings"],
+                ["Languages", count("about.coding"), "code-simple"],
                 ["Education", count("about.education"), "graduation-cap"]
             ].map(x => `<div class="card stat"><div class="ico">${ic(x[2])}</div><b>${x[1]}</b><span>${x[0]}</span></div>`).join("")}
         </div>
@@ -372,7 +381,7 @@ function renderPanel(anim) {
             <h3>Recommended folder layout</h3>
             <div class="folder-map">portfolio/
 ├── index.html, about.html, projects.html, cert.html, contact.html, admin.html
-├── style.css, content.js, render.js, script.js
+├── style.css, content.js, render.js, coding.js, script.js
 ├── images/    &lt;-- profpic.png, project covers, cert images
 ├── pdf/       &lt;-- Acuyan_CV.pdf
 └── sql/       &lt;-- portfolio.sql</div>
@@ -519,6 +528,13 @@ $("#panel").addEventListener("input", e => {
     const t = el.dataset.t;
     if (t === "lines") v = v.split("\n").map(x => x.trim()).filter(Boolean);
     else if (t === "csv") v = v.split(",").map(x => x.trim()).filter(Boolean);
+    else if (t === "num") {
+        v = Math.max(0, Math.min(100, Math.round(parseFloat(v)) || 0));
+        const box = el.closest(".f");
+        box.querySelectorAll('[data-t="num"]').forEach(x => { if (x !== el) x.value = v; });
+        box.querySelector(".lvl").textContent = levelOf(v);
+        box.querySelector(".bar i").style.setProperty("--w", v + "%");
+    }
     set(p, v);
     if (t === "icon") el.parentElement.querySelector(".iprev").innerHTML = ic(v);
     const h = document.querySelector(`[data-title="${p}"]`);
@@ -587,6 +603,10 @@ function generateSQL() {
     sql += `\nDELETE FROM contact_items;\n`;
     (D.contact.items || []).forEach((x, i) => {
         sql += `INSERT INTO contact_items (icon, label, value, link, sort_order) VALUES ('${sqlEsc(x.icon)}', '${sqlEsc(x.label)}', '${sqlEsc(x.value)}', '${sqlEsc(x.link)}', ${i});\n`;
+    });
+    sql += `\nCREATE TABLE IF NOT EXISTS programming_skills (id INTEGER PRIMARY KEY, name TEXT, percent INTEGER, level TEXT, sort_order INTEGER);\nDELETE FROM programming_skills;\n`;
+    (D.about.coding || []).forEach((x, i) => {
+        sql += `INSERT INTO programming_skills (name, percent, level, sort_order) VALUES ('${sqlEsc(x.name)}', ${Math.round(+x.percent || 0)}, '${levelOf(x.percent)}', ${i});\n`;
     });
     return sql;
 }

@@ -43,6 +43,14 @@ window.SITE = {
       { "icon": "folder", "title": "Administrative", "items": ["Digital recordkeeping", "Scheduling", "Workflow optimization", "Document preparation"] },
       { "icon": "headset", "title": "Client Relations", "items": ["Inquiry resolution", "Customer service", "De-escalation", "Cross-cultural collaboration"] }
     ],
+    "codingHeading": "Programming Languages",
+    "coding": [
+      { "name": "Python", "percent": 60 },
+      { "name": "C++", "percent": 53 },
+      { "name": "Java", "percent": 66 },
+      { "name": "JavaScript", "percent": 42 },
+      { "name": "PHP", "percent": 28 }
+    ],
     "affiliations": [
       "Member, Philippine Institute of Cyber Security Professionals (PICSPro), Bacolod Chapter",
       "Member, Google Developer Group (GDG), Bacolod Chapter"
