@@ -15,7 +15,7 @@ window.SITE = {
     "eyebrow": "Nice to meet you po!",
     "title": "I'm Prince Philip Acuyan.",
     "text": "Motivated and tech-savvy Information Technology student at Southland College with a strong foundation in software development and digital systems. Seeking a position in technical support, virtual assistance, or freelancing to apply analytical skills and provide high-quality service while gaining professional experience.",
-    "photo": "/images/profile.jpg",
+    "photo": "/images/profpic.png",
     "ctaPrimary": "View Projects",
     "ctaSecondary": "Download CV",
     "facts": [
@@ -260,7 +260,7 @@ window.SITE = {
         "icon": "shield-check",
         "desc": "I earned this certificate by participating in a webinar hosted by DICT Region 6, titled 'Cyber Hygiene in the Age of AI: Everyday Habits That Stop Scams, Hacks, and Data Leaks.",
         "link": "https://drive.google.com/file/d/1EV0umkEgT3lTqqe-rzilp-pQgtcEeWcY/view?usp=sharing",
-        "image": "/images/CyberHygiene.jpg"
+        "image": "/images/CyberHygience.jpg"
       }
     ]
   },
